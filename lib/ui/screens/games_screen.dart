@@ -82,11 +82,11 @@ class GamesScreen extends StatelessWidget {
                   child: EmptyState(
                     icon: Icons.lan_outlined,
                     title: 'Connect to your PS5',
-                    message: 'Game detection reads /data/playden-games/ over SFTP. Set up your connection, then scan.',
+                    message: 'Game detection reads /data/playden-games/ over SFTP or FTP. Set up your connection, then scan.',
                     action: FilledButton.icon(
                       onPressed: () => HomeShellScope.go(context, AppDestination.connection),
                       icon: const Icon(Icons.lan_rounded, size: 18),
-                      label: const Text('SFTP Connection'),
+                      label: const Text('Set up connection'),
                     ),
                   ),
                 )

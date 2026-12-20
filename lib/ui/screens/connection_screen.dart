@@ -29,6 +29,9 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
   bool _obscurePassphrase = true;
   bool _remember = true;
   AuthMethod _authMethod = AuthMethod.password;
+  ConnectionProtocol _protocol = ConnectionProtocol.sftp;
+
+  static int _defaultPort(ConnectionProtocol protocol) => protocol == ConnectionProtocol.ftp ? 21 : 22;
 
   @override
   void initState() {
@@ -51,6 +54,7 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
     final cfg = c.config;
     _label.text = cfg.label;
     _host.text = cfg.host;
+    _protocol = cfg.protocol;
     _port.text = '${cfg.port}';
     _username.text = cfg.username;
     _authMethod = cfg.authMethod;
@@ -73,16 +77,29 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
   }
 
   ConnectionConfig _buildConfig() {
-    final port = int.tryParse(_port.text.trim()) ?? 22;
+    final port = int.tryParse(_port.text.trim()) ?? _defaultPort(_protocol);
     return ConnectionConfig(
       label: _label.text.trim().isEmpty ? 'My PS5' : _label.text.trim(),
+      protocol: _protocol,
       host: _host.text.trim(),
       port: port.clamp(1, 65535),
       username: _username.text.trim(),
-      authMethod: _authMethod,
+      authMethod: _protocol == ConnectionProtocol.ftp ? AuthMethod.password : _authMethod,
       pinnedHostKey: context.read<ConnectionController>().config.pinnedHostKey,
       rememberCredentials: _remember,
     );
+  }
+
+  void _selectProtocol(ConnectionController c, ConnectionProtocol next) {
+    if (_protocol == next) return;
+    final oldDefault = _defaultPort(_protocol).toString();
+    setState(() {
+      _protocol = next;
+      if (_port.text.trim().isEmpty || _port.text.trim() == oldDefault) {
+        _port.text = _defaultPort(next).toString();
+      }
+    });
+    _pushDraft(c);
   }
 
   void _pushDraft(ConnectionController c) {
@@ -140,8 +157,8 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const PageHeader(
-                title: 'SFTP Connection',
-                subtitle: 'Connect to your PS5 over SSH/SFTP to scan games and manage mods. Credentials stay on this device.',
+                title: 'SFTP / FTP Connection',
+                subtitle: 'Connect to your PS5 over SFTP (SSH) or plain FTP to scan games and manage mods. Credentials stay on this device.',
               ),
               const SizedBox(height: 18),
               AppCard(
@@ -168,7 +185,9 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                c.config.isComplete ? '${c.config.username}@${c.config.endpoint}' : 'No endpoint configured yet',
+                                c.config.isComplete
+                                    ? '${c.config.effectiveUsername}@${c.config.endpoint} · ${c.config.protocolLabel}'
+                                    : 'No endpoint configured yet',
                                 style: const TextStyle(color: AppColors.textMuted, fontSize: 13),
                               ),
                             ],
@@ -214,9 +233,9 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        if (c.config.pinnedHostKey != null)
+                        if (c.config.protocol == ConnectionProtocol.sftp && c.config.pinnedHostKey != null)
                           StatusPill(label: 'Host key pinned', color: AppColors.secondary, icon: Icons.verified_user_outlined),
-                        if (c.config.pinnedHostKey != null)
+                        if (c.config.protocol == ConnectionProtocol.sftp && c.config.pinnedHostKey != null)
                           TextButton.icon(
                             onPressed: () async {
                               final ok = await showConfirmDialog(
@@ -282,11 +301,32 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
 
   Widget _buildForm(ConnectionController c) {
     final busy = c.busy || c.state.isConnected;
+    final isFtp = _protocol == ConnectionProtocol.ftp;
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SectionTitle('Connection details', subtitle: 'Use the PS5 IP address and the SFTP port exposed by your FTP/SFTP payload (default 22).'),
+          Text('Protocol', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 8),
+          SegmentedButton<ConnectionProtocol>(
+            segments: const [
+              ButtonSegment(value: ConnectionProtocol.sftp, label: Text('SFTP (SSH)'), icon: Icon(Icons.terminal_rounded, size: 17)),
+              ButtonSegment(value: ConnectionProtocol.ftp, label: Text('FTP'), icon: Icon(Icons.folder_shared_outlined, size: 17)),
+            ],
+            selected: {_protocol},
+            onSelectionChanged: busy ? null : (selection) => _selectProtocol(c, selection.first),
+            style: ButtonStyle(
+              visualDensity: VisualDensity.compact,
+              side: WidgetStateProperty.all(const BorderSide(color: AppColors.border)),
+            ),
+          ),
+          const SizedBox(height: 18),
+          SectionTitle(
+            'Connection details',
+            subtitle: isFtp
+                ? 'Use the PS5 IP address and the FTP port (default 21). Leave username and password empty for anonymous FTP.'
+                : 'Use the PS5 IP address and the SFTP (SSH) port (default 22).',
+          ),
           const SizedBox(height: 16),
           Row(
             children: [
@@ -306,7 +346,7 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
                 child: TextField(
                   controller: _port,
                   enabled: !busy,
-                  decoration: const InputDecoration(labelText: 'Port', hintText: '22'),
+                  decoration: InputDecoration(labelText: 'Port', hintText: isFtp ? '21' : '22'),
                   keyboardType: TextInputType.number,
                   onChanged: (_) => _pushDraft(c),
                 ),
@@ -317,7 +357,11 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
           TextField(
             controller: _username,
             enabled: !busy,
-            decoration: const InputDecoration(labelText: 'Username', hintText: 'root', prefixIcon: Icon(Icons.person_outline_rounded, size: 20)),
+            decoration: InputDecoration(
+              labelText: isFtp ? 'Username (optional)' : 'Username',
+              hintText: isFtp ? 'anonymous' : 'root',
+              prefixIcon: const Icon(Icons.person_outline_rounded, size: 20),
+            ),
             autocorrect: false,
             onChanged: (_) => _pushDraft(c),
           ),
@@ -328,34 +372,21 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
             decoration: const InputDecoration(labelText: 'Profile label (optional)', hintText: 'Living room PS5', prefixIcon: Icon(Icons.label_outline_rounded, size: 20)),
             onChanged: (_) => _pushDraft(c),
           ),
-          const SizedBox(height: 18),
-          Text('Authentication', style: Theme.of(context).textTheme.titleSmall),
-          const SizedBox(height: 8),
-          SegmentedButton<AuthMethod>(
-            segments: const [
-              ButtonSegment(value: AuthMethod.password, label: Text('Password'), icon: Icon(Icons.password_rounded, size: 17)),
-              ButtonSegment(value: AuthMethod.privateKey, label: Text('SSH key'), icon: Icon(Icons.key_rounded, size: 17)),
-            ],
-            selected: {_authMethod},
-            onSelectionChanged: busy
-                ? null
-                : (selection) {
-                    setState(() => _authMethod = selection.first);
-                    _pushDraft(c);
-                  },
-            style: ButtonStyle(
-              visualDensity: VisualDensity.compact,
-              side: WidgetStateProperty.all(const BorderSide(color: AppColors.border)),
+          if (isFtp) ...[
+            const SizedBox(height: 14),
+            const CalloutBox(
+              kind: CalloutKind.warning,
+              title: 'Plain FTP is not encrypted',
+              message: 'Credentials and files are sent in clear text on this connection. Use it only on your trusted local network. Leave username and password empty for anonymous FTP.',
             ),
-          ),
-          const SizedBox(height: 14),
-          if (_authMethod == AuthMethod.password)
+            const SizedBox(height: 12),
             TextField(
               controller: _password,
               enabled: !busy,
               obscureText: _obscurePassword,
               decoration: InputDecoration(
-                labelText: 'Password',
+                labelText: 'Password (optional)',
+                hintText: 'Leave empty for anonymous FTP',
                 prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
                 suffixIcon: IconButton(
                   tooltip: _obscurePassword ? 'Show password' : 'Hide password',
@@ -366,64 +397,105 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
               autocorrect: false,
               enableSuggestions: false,
               onChanged: (_) => _pushDraft(c),
-            )
-          else ...[
-            TextField(
-              controller: _privateKey,
-              enabled: !busy,
-              obscureText: _obscurePassword,
-              maxLines: 5,
-              minLines: 4,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
-              decoration: InputDecoration(
-                labelText: 'Private key (OpenSSH or PEM)',
-                alignLabelWithHint: true,
-                hintText: '-----BEGIN OPENSSH PRIVATE KEY-----',
-                suffixIcon: IconButton(
-                  tooltip: _obscurePassword ? 'Show key' : 'Hide key',
-                  icon: Icon(_obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 20),
-                  onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-                ),
-              ),
-              autocorrect: false,
-              enableSuggestions: false,
-              onChanged: (_) => _pushDraft(c),
             ),
+          ] else ...[
+            const SizedBox(height: 18),
+            Text('Authentication', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                OutlinedButton.icon(
-                  onPressed: busy ? null : () => _pickKeyFile(c),
-                  icon: const Icon(Icons.folder_open_rounded, size: 17),
-                  label: const Text('Load key file…'),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'The key never leaves this device and is stored only in the OS secure storage.',
-                    style: Theme.of(context).textTheme.bodySmall,
+            SegmentedButton<AuthMethod>(
+              segments: const [
+                ButtonSegment(value: AuthMethod.password, label: Text('Password'), icon: Icon(Icons.password_rounded, size: 17)),
+                ButtonSegment(value: AuthMethod.privateKey, label: Text('SSH key'), icon: Icon(Icons.key_rounded, size: 17)),
+              ],
+              selected: {_authMethod},
+              onSelectionChanged: busy
+                  ? null
+                  : (selection) {
+                      setState(() => _authMethod = selection.first);
+                      _pushDraft(c);
+                    },
+              style: ButtonStyle(
+                visualDensity: VisualDensity.compact,
+                side: WidgetStateProperty.all(const BorderSide(color: AppColors.border)),
+              ),
+            ),
+            const SizedBox(height: 14),
+            if (_authMethod == AuthMethod.password)
+              TextField(
+                controller: _password,
+                enabled: !busy,
+                obscureText: _obscurePassword,
+                decoration: InputDecoration(
+                  labelText: 'Password',
+                  prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
+                  suffixIcon: IconButton(
+                    tooltip: _obscurePassword ? 'Show password' : 'Hide password',
+                    icon: Icon(_obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 20),
+                    onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _passphrase,
-              enabled: !busy,
-              obscureText: _obscurePassphrase,
-              decoration: InputDecoration(
-                labelText: 'Key passphrase (if encrypted)',
-                prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
-                suffixIcon: IconButton(
-                  tooltip: _obscurePassphrase ? 'Show passphrase' : 'Hide passphrase',
-                  icon: Icon(_obscurePassphrase ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 20),
-                  onPressed: () => setState(() => _obscurePassphrase = !_obscurePassphrase),
+                autocorrect: false,
+                enableSuggestions: false,
+                onChanged: (_) => _pushDraft(c),
+              )
+            else ...[
+              TextField(
+                controller: _privateKey,
+                enabled: !busy,
+                obscureText: _obscurePassword,
+                maxLines: 5,
+                minLines: 4,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
+                decoration: InputDecoration(
+                  labelText: 'Private key (OpenSSH or PEM)',
+                  alignLabelWithHint: true,
+                  hintText: '-----BEGIN OPENSSH PRIVATE KEY-----',
+                  suffixIcon: IconButton(
+                    tooltip: _obscurePassword ? 'Show key' : 'Hide key',
+                    icon: Icon(_obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 20),
+                    onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                  ),
                 ),
+                autocorrect: false,
+                enableSuggestions: false,
+                onChanged: (_) => _pushDraft(c),
               ),
-              autocorrect: false,
-              enableSuggestions: false,
-              onChanged: (_) => _pushDraft(c),
-            ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: busy ? null : () => _pickKeyFile(c),
+                    icon: const Icon(Icons.folder_open_rounded, size: 17),
+                    label: const Text('Load key file…'),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'The key never leaves this device and is stored only in the OS secure storage.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _passphrase,
+                enabled: !busy,
+                obscureText: _obscurePassphrase,
+                decoration: InputDecoration(
+                  labelText: 'Key passphrase (if encrypted)',
+                  prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
+                  suffixIcon: IconButton(
+                    tooltip: _obscurePassphrase ? 'Show passphrase' : 'Hide passphrase',
+                    icon: Icon(_obscurePassphrase ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 20),
+                    onPressed: () => setState(() => _obscurePassphrase = !_obscurePassphrase),
+                  ),
+                ),
+                autocorrect: false,
+                enableSuggestions: false,
+                onChanged: (_) => _pushDraft(c),
+              ),
+            ],
           ],
           const SizedBox(height: 8),
           SwitchListTile(
@@ -470,28 +542,39 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
   }
 
   Widget _buildHelp(ConnectionController c) {
+    final isFtp = c.config.protocol == ConnectionProtocol.ftp;
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const SectionTitle('How it works'),
           const SizedBox(height: 12),
-          const _HelpPoint(icon: Icons.lock_outline_rounded, text: 'SFTP only. Mods are uploaded into /data/playden-games/<app-id>/ on the PS5; no other folders are modified.'),
-          const _HelpPoint(icon: Icons.verified_user_outlined, text: 'On first connect the SSH host key is pinned (trust on first use). If it changes later, the connection is refused until you reset the pin.'),
-          const _HelpPoint(icon: Icons.key_off_rounded, text: 'Passwords and keys are kept in the operating system secure storage, never in preferences, the database or logs.'),
-          const _HelpPoint(icon: Icons.wifi_tethering_rounded, text: 'If the link drops, the app reconnects automatically.'),
+          const _HelpPoint(icon: Icons.folder_open_rounded, text: 'Mods are uploaded only into /data/playden-games/<app-id>/ on the PS5; no other folders are modified.'),
+          if (isFtp) ...[
+            const _HelpPoint(icon: Icons.lock_open_rounded, text: 'Plain FTP uses passive data connections (EPSV, falling back to PASV). No SSH host-key pinning applies.'),
+            const _HelpPoint(icon: Icons.wifi_tethering_rounded, text: 'FTP is unencrypted; use it only on a trusted local network. Anonymous login needs no username or password.'),
+            const _HelpPoint(icon: Icons.key_off_rounded, text: 'Passwords are kept in the operating system secure storage, never in preferences, the database or logs.'),
+          ] else ...[
+            const _HelpPoint(icon: Icons.verified_user_outlined, text: 'On first connect the SSH host key is pinned (trust on first use). If it changes later, the connection is refused until you reset the pin.'),
+            const _HelpPoint(icon: Icons.key_off_rounded, text: 'Passwords and keys are kept in the operating system secure storage, never in preferences, the database or logs.'),
+            const _HelpPoint(icon: Icons.wifi_tethering_rounded, text: 'If the link drops, the app reconnects automatically.'),
+          ],
           const SizedBox(height: 6),
           const Divider(),
           const SizedBox(height: 10),
           Text('Troubleshooting', style: Theme.of(context).textTheme.titleSmall),
           const SizedBox(height: 6),
           Text(
-            '• Connection refused: make sure the PS5 SFTP server is running and reachable on the same network.\n'
-            '• Authentication failed: the FTP user is usually "root" with the password from your FTP payload.\n'
-            '• Host key changed: only reset the pin if you reinstalled the payload or changed the console.',
+            isFtp
+                ? '• Connection refused: make sure the PS5 FTP server is running and reachable on the same network, and that the port is right (default 21).\n'
+                    '• Login failed: leave username and password empty for anonymous FTP, or use the FTP user/password from your payload.\n'
+                    '• Data transfer failed: make sure the FTP server supports passive mode (EPSV or PASV).'
+                : '• Connection refused: make sure the PS5 SFTP server is running and reachable on the same network.\n'
+                    '• Authentication failed: the SSH user is supplied by your payload; check the password or private key.\n'
+                    '• Host key changed: only reset the pin if you reinstalled the payload or changed the console.',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(height: 1.55),
           ),
-          if (c.config.pinnedHostKey != null) ...[
+          if (!isFtp && c.config.pinnedHostKey != null) ...[
             const SizedBox(height: 12),
             const Divider(),
             const SizedBox(height: 10),

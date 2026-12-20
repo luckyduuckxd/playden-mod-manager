@@ -169,7 +169,7 @@ class DashboardScreen extends StatelessWidget {
                           title: 'No games yet',
                           message: connected
                               ? 'Scan /data/playden-games/ on your PS5 to detect installed games and their mod loaders.'
-                              : 'Connect to your PS5 over SFTP, then scan /data/playden-games/ to get started.',
+                              : 'Connect to your PS5 over SFTP or FTP, then scan /data/playden-games/ to get started.',
                           action: connected
                               ? FilledButton.icon(
                                   onPressed: games.scanning ? null : () => _scan(context),
@@ -179,7 +179,7 @@ class DashboardScreen extends StatelessWidget {
                               : FilledButton.icon(
                                   onPressed: () => HomeShellScope.go(context, AppDestination.connection),
                                   icon: const Icon(Icons.lan_rounded, size: 18),
-                                  label: const Text('Set up SFTP'),
+                                  label: const Text('Set up connection'),
                                 ),
                         ),
                       )
@@ -313,7 +313,7 @@ class _OnboardingCard extends StatelessWidget {
                   children: [
                     Text('Welcome to PlayDen Mod Manager', style: Theme.of(context).textTheme.titleLarge),
                     const SizedBox(height: 3),
-                    const Text('An independent companion for installing, updating and backing up mods on PlayDen PS5 games over SFTP.', style: TextStyle(color: AppColors.textMuted, fontSize: 13.5, height: 1.4)),
+                    const Text('An independent companion for installing, updating and backing up mods on PlayDen PS5 games over SFTP or FTP.', style: TextStyle(color: AppColors.textMuted, fontSize: 13.5, height: 1.4)),
                   ],
                 ),
               ),
@@ -324,7 +324,7 @@ class _OnboardingCard extends StatelessWidget {
             spacing: 12,
             runSpacing: 12,
             children: const [
-              _Step(number: '1', title: 'Connect over SFTP', text: 'Enter the PS5 IP, port and credentials. The host key is pinned on first connect.'),
+              _Step(number: '1', title: 'Connect to your PS5', text: 'Choose SFTP or FTP, enter the PS5 IP and credentials. SFTP pins the host key on first connect.'),
               _Step(number: '2', title: 'Scan your games', text: 'Folders in /data/playden-games/ are inspected for executables, engine and mod loaders.'),
               _Step(number: '3', title: 'Install mods safely', text: 'Browse Thunderstore or pick an archive. Review backups and permissions before anything is written.'),
             ],
@@ -337,7 +337,7 @@ class _OnboardingCard extends StatelessWidget {
           FilledButton.icon(
             onPressed: () => HomeShellScope.go(context, AppDestination.connection),
             icon: const Icon(Icons.lan_rounded, size: 19),
-            label: Text(failed ? 'Review connection settings' : 'Set up SFTP connection'),
+            label: Text(failed ? 'Review connection settings' : 'Set up connection'),
           ),
         ],
       ),

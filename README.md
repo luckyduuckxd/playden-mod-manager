@@ -1,24 +1,31 @@
 # PlayDen Mod Manager
 
 An independent Flutter/Dart app for Linux Mint and Android that remotely manages
-mods for games in a PlayDen PS5 library over **SFTP**.
+mods for games in a PlayDen PS5 library over **FTP** or **SFTP**.
 
 It does not modify PlayDen or any other project. It talks only to
 `/data/playden-games/` on the PS5 (the folder it scans) and to the public
 Thunderstore API over HTTPS.
 
 > **Status:** self-contained source project with automated tests (unit,
-> integration-style fakes, and a real SFTP protocol test against a local
-> Paramiko/OpenSSH-compatible server). It has **not** been tested against a
-> real PS5 because none was available. See [Tested vs. untested](#tested-vs-untested).
+> integration-style fakes, a real SFTP protocol test against a local
+> Paramiko/OpenSSH-compatible server, and a real FTP protocol test against a
+> local pyftpdlib server). It has **not** been tested against a real PS5
+> because none was available. See [Tested vs. untested](#tested-vs-untested).
 
 ## Features
 
-- **SFTP connection** — host, port, username, password or SSH private key
-  (with optional passphrase), connection test, reconnect, status indicator.
-- **Host-key pinning (TOFU)** — the first connection pins the server key;
-  later connections reject a changed key to protect against MITM. Can be reset
-  from the connection screen.
+- **FTP or SFTP connection** — pick the protocol on the connection screen.
+  - **FTP:** host/IP address, port (default 21), optional username and password
+    (leave both empty for anonymous FTP), passive mode (EPSV with PASV
+    fallback), MLSD/MLST listing with Unix LIST fallback, reconnect, status
+    indicator. Plain FTP is **unencrypted**; use it only on a trusted local
+    network.
+  - **SFTP:** host, port (default 22), username, password or SSH private key
+    (with optional passphrase), connection test, reconnect, status indicator.
+- **Host-key pinning (TOFU, SFTP only)** — the first SFTP connection pins the
+  server key; later connections reject a changed key to protect against MITM.
+  Can be reset from the connection screen. FTP has no host-key pinning.
 - **Secure credential storage** — passwords/keys/passphrases are stored only in
   the platform secure store (`flutter_secure_storage`: Android Keystore /
   libsecret on Linux). Non-secret settings live in `SharedPreferences`. Secrets
@@ -32,16 +39,18 @@ Thunderstore API over HTTPS.
   details, latest/selected version resolution, dependency graph resolution,
   missing/conflicting/unknown-compatibility warnings, HTTPS-only downloads.
 - **Install pipeline** — download → archive safety validation → layout planning
-  → dependency resolution → backup → SFTP upload to a temp name → size/SHA-256
-  verification → atomic replace → DB commit, with rollback of everything a
-  failed install touched.
+  → dependency resolution → backup → upload to a temp name (FTP or SFTP) →
+  size/SHA-256 verification → atomic replace → DB commit, with rollback of
+  everything a failed install touched.
 - **Safe archive handling** — zip signature and CRC checks, rejects absolute
   paths, `..` traversal, symlinks, zip bombs, excessive entry counts and
   oversized extracts.
 - **Permissions** — never `0777`; new files are `0644` or `0755` (executables
   only), replacements keep the original mode and only add the owner-exec bit
   when needed, directories are `0755`, and every change is explained per file
-  in the plan.
+  in the plan. On FTP, permissions are applied with a best-effort
+  `SITE CHMOD` command; if the server does not support it, the app logs the
+  limitation and continues (FTP servers often do not expose Unix modes).
 - **Backups & recovery** — originals are copied locally before first overwrite
   with their remote path, mode and hash; restore, rollback and delete-original
   actions always require explicit confirmation. Original game files are never
@@ -52,7 +61,7 @@ Thunderstore API over HTTPS.
   review the plan and install.
 - **UI** — dark responsive Material UI: desktop sidebar, mobile bottom
   navigation plus a "More" hub; Dashboard, My Games, game details, Mod Browser,
-  package details, Installed Mods, Downloads, Profiles, SFTP Connection,
+  package details, Installed Mods, Downloads, Profiles, SFTP/FTP Connection,
   Settings & Logs, plan review, progress/errors, search/filter, history and
   activity log.
 - **Local storage** — SQLite database for games, mods, files, backups,
@@ -70,6 +79,8 @@ lib/
   data/app_database.dart    SQLite persistence
   services/
     sftp_service.dart       dartssh2 SFTP + host-key pinning + reconnect
+    ftp_service.dart        pure-Dart FTP client (EPSV/PASV, MLSD/LIST)
+    remote_connection_service.dart  selects SFTP or FTP via ConnectionConfig
     remote_file_system.dart abstract remote FS used by planner/installer/tests
     game_detector.dart      engine / loader / executable detection
     thunderstore_service.dart  HTTPS API client, dependency resolution
@@ -94,7 +105,8 @@ test/
   profile_test.dart         profile JSON round-trip and apply flow
   database_test.dart        DB round-trips, settings, logger redaction
   sftp_integration_test.dart  real SFTP protocol test (Paramiko fixture)
-  support/                  fakes, zip builder, Paramiko SFTP server fixture
+  ftp_test.dart             FTP config/parsing + pyftpdlib integration tests
+  support/                  fakes, zip builder, Paramiko/pyftpdlib fixtures
 ```
 
 ## Requirements
@@ -111,25 +123,50 @@ test/
 - SFTP integration test (optional): Python 3 with `paramiko`, or set
   `PLAYDEN_TEST_PYTHON` to a Python interpreter that can import `paramiko`.
   The test is skipped automatically when Paramiko is not available.
+- FTP integration test (optional): Python 3 with `pyftpdlib` in the same
+  interpreter (or set `PLAYDEN_TEST_PYTHON`). The test is skipped automatically
+  when `pyftpdlib` is not available.
 
 ## Build and run
 
 ```bash
 flutter pub get
 
-# Android (arm64 APK for the test device; omit --target-platform for a
-# universal APK once all ABIs are needed)
-flutter build apk --release --target-platform android-arm64
+# Android (universal APK: arm64-v8a, armeabi-v7a and x86_64)
+flutter build apk --release
 adb install -r build/app/outputs/flutter-apk/app-release.apk
 
 # Linux desktop
-flutter build linux
+flutter build linux --release
 ./build/linux/x64/release/bundle/playden_mod_manager
 ```
 
-The release APK is currently signed with the Flutter template's debug signing
-config so it can be sideloaded for testing; configure your own signing key
-before distributing it.
+### Release signing
+
+Android release builds are signed with the keystore configured in
+`android/key.properties` (git-ignored; see `android/key.properties.example`).
+If that file is absent, the build falls back to the debug key so source builds
+still work; do not publish an APK signed with the debug key. The `v1.0.0`
+APK was debug-signed; `v1.1.0` is signed with a dedicated release keystore kept
+outside this repository.
+
+### Packaged artifacts
+
+GitHub releases provide:
+
+- `playden-mod-manager-v1.1.0-android.apk` — universal release APK (Android 7.0+).
+- `playden-mod-manager-v1.1.0-linux-x64.tar.gz` — portable Linux x64 bundle
+  (extract and run `playden_mod_manager`).
+- `playden-mod-manager-v1.1.0-linux-amd64.deb` — Debian/Ubuntu/Linux Mint
+  package (installs to `/opt/playden-mod-manager` with a desktop entry and
+  `/usr/bin/playden-mod-manager` launcher).
+- `SHA256SUMS.txt` — SHA-256 checksums for the artifacts.
+
+`v1.1.0` adds the FTP backend (anonymous or user/password) alongside SFTP.
+`v1.0.0` (SFTP-only, debug-signed APK) remains available on the releases page.
+
+The Linux desktop app requires GTK 3 and libsecret (for `flutter_secure_storage`);
+the `.deb` declares those dependencies.
 
 On a machine without `sudo` for Linux toolchain libraries, the build used a
 local sysroot: `.deb` packages unpacked under a user directory, `.pc` files
@@ -151,11 +188,21 @@ The fixture emulates an OpenSSH-style server (password + public-key auth,
 read/write, stat/lstat, mkdir/rmdir, chmod, rename, posix-rename) sandboxed
 under a temp directory. It is **not** a PS5.
 
+`test/ftp_test.dart` starts `test/support/pyftpdlib_server.py` on `127.0.0.1`
+and drives the real `FtpService` (and `RemoteConnectionService` routing) over
+the FTP wire protocol: anonymous login, user/password login, wrong-password
+and unreachable-port errors, MLSD listing, mkdir, upload/download with
+progress, SITE CHMOD (best-effort), rename, replace, delete, rmdir, and log
+redaction. It is **not** a PS5 either.
+
 ## Security notes
 
 - No credentials are hardcoded; nothing in the app connects anywhere until the
   user configures an endpoint.
 - SFTP host keys are pinned on first use and mismatches are rejected.
+- Plain FTP is unencrypted and does not verify the server identity. The UI
+  warns about this; use FTP only on a trusted local network. Prefer SFTP when
+  available.
 - Thunderstore and download URLs must be `https`.
 - Credentials and private keys are registered as secrets with the redacting
   logger; error details shown to the user are scrubbed too. `ConnectionSecrets`
@@ -173,16 +220,20 @@ under a temp directory. It is **not** a PS5.
 
 ### Tested
 
-- 77 Flutter tests pass (`flutter test`) when Paramiko is available (75 pass
-  and 2 SFTP integration tests skip otherwise), covering: archive safety, layout
-  mapping, installer/planner/backup/rollback/update/permission flows against a
-  fake remote filesystem, Thunderstore dependency resolution (pinned,
-  missing, conflicting, HTTP 404, HTTPS), game detection heuristics, profile
-  JSON and apply orchestration, database round-trips, settings stores, logger
-  redaction, and a real SFTP protocol session against the local Paramiko
-  fixture (password auth, RSA key auth, host-key pin/ mismatch, mkdir, upload
-  with progress, download, chmod, rename, replace, remove, errors, no secret
-  leakage in logs).
+- 85 Flutter tests pass (`flutter test`) when both Paramiko and pyftpdlib are
+  available (without those fixtures the 2 SFTP and 3 FTP integration tests
+  skip and 80 pass), covering: archive safety, layout mapping,
+  installer/planner/backup/rollback/update/permission flows against a fake
+  remote filesystem, Thunderstore dependency resolution (pinned, missing,
+  conflicting, HTTP 404, HTTPS), game detection heuristics, profile JSON and
+  apply orchestration, database round-trips, settings stores, logger
+  redaction, a real SFTP protocol session against the local Paramiko fixture
+  (password auth, RSA key auth, host-key pin/mismatch, mkdir, upload with
+  progress, download, chmod, rename, replace, remove, errors, no secret
+  leakage in logs), and a real FTP protocol session against the local
+  pyftpdlib fixture (anonymous and password login, listing parsing,
+  mkdir/upload/download/rename/replace/remove with progress, best-effort SITE
+  CHMOD, connection routing, errors, no secret leakage in logs).
 - `flutter analyze lib test` reports no issues.
 - **Android:** `flutter build apk --release --target-platform android-arm64`
   produced `build/app/outputs/flutter-apk/app-release.apk` (22.9 MB). It was
@@ -193,7 +244,10 @@ under a temp directory. It is **not** a PS5.
   Profiles, More hub, SFTP Connection (including empty-field validation
   error), and Settings & Logs all rendered and responded without Flutter or
   Android runtime errors in logcat. The release build launched with the
-  Android Keystore initialising flutter_secure_storage.
+  Android Keystore initialising flutter_secure_storage. The `v1.1.0` APK adds
+  the protocol selector and FTP fields; it was built and its signing
+  certificate verified, but no Android device was attached during the final
+  build, so those new UI changes were not re-exercised on a phone.
 - **Linux desktop:** `flutter build linux --release` produced
   `build/linux/x64/release/bundle/playden_mod_manager`. The binary was launched
   on `DISPLAY=:0` and the dashboard rendered correctly (dark sidebar, cards and
@@ -213,10 +267,15 @@ under a temp directory. It is **not** a PS5.
 ### Not tested (honest list)
 
 - **No real PS5 / PlayDen installation was available.** Real-world behavior
-  of PlayDen's SFTP server (OpenSSH version, `posix-rename` support, chroot or
-  permission quirks, symbol links, actual folder layout beyond
+  of PlayDen's SFTP and FTP servers (OpenSSH version, FTP server software,
+  anonymous vs. user/password login, passive-mode firewall rules,
+  `posix-rename` / `RNTO` overwrite support, chroot or permission quirks,
+  `SITE CHMOD` support, symbol links, actual folder layout beyond
   `/data/playden-games/`, Wine/Proton prefix paths, how PlayDen launches games
-  and whether it picks up BepInEx/UE4SS/MelonLoader) is unverified.
+  and whether it picks up BepInEx/UE4SS/MelonLoader) is unverified. The FTP
+  port and whether PlayDen uses plain/anonymous FTP were not confirmed by a
+  real console; the connection screen lets you set host, port, username and
+  password.
 - Game detection is heuristic. Engine/loader identification may be wrong for
   unusual folder layouts; the UI lets you correct it manually. MelonLoader
   layout mapping is basic.
@@ -230,23 +289,27 @@ under a temp directory. It is **not** a PS5.
 - Automatic updates only offer the latest known version; there is no background
   update daemon.
 - SFTP integration was tested only against the Paramiko fixture and local
-  loopback, not against OpenSSH `sshd` or the PS5 server. Reconnect backoff is
-  implemented but not exercised against a flaky real network.
+  loopback, not against OpenSSH `sshd` or the PS5 server. FTP integration was
+  tested only against the pyftpdlib fixture and local loopback (epsfv/pasv,
+  MLSD/MLST/SIZE/RNFR+RNTO, SITE CHMOD), not against a PS5 FTP server or a
+  server that only speaks LIST. Reconnect backoff is implemented for both
+  protocols but not exercised against a flaky real network.
 - Android behavior with the real Keystore and Linux behavior with a real
   Secret Service keyring were not verified beyond launch: on Android the
   Keystore created the plugin key during startup (no crash), on Linux no
   connection was configured. If secure storage is unavailable, the app
   surfaces a warning instead of crashing.
 - Installing a package and writing to a PS5 could not be exercised on-device
-  because no PS5/SFTP endpoint exists on the test network; only empty-state,
-  validation and Thunderstore browsing flows were exercised on the phone.
+  because no PS5/SFTP or PS5/FTP endpoint exists on the test network; only
+  empty-state, validation and Thunderstore browsing flows were exercised on
+  the phone.
 - The Profile creation dialog path that requires at least one scanned game,
   plan review, manual archive import, download, and installed-mod screens were
   not reached in on-device interaction (they are covered by unit tests or code
   paths only, and the manual-install/plan flow remains untested on a real PS5).
 - `file_picker` behavior on the connected Android device and on Linux Mint was
   not verified for actual file selections.
-- Large-file SFTP verification falls back to size-only when a file exceeds the
-  SHA-256 in-memory threshold (16 MiB).
+- Large-file verification falls back to size-only when a file exceeds the
+  SHA-256 in-memory threshold (16 MiB), for both FTP and SFTP.
 - No live end-to-end download from Thunderstore followed by install on a real
   PS5 was possible.

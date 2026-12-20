@@ -67,7 +67,7 @@ class GamesController extends ChangeNotifier {
   Future<void> scan() async {
     if (_scanning) return;
     if (!fs.isConnected) {
-      _error = 'Not connected to the PS5. Set up the SFTP connection first, then scan.';
+      _error = 'Not connected to the PS5. Set up the SFTP/FTP connection first, then scan.';
       notifyListeners();
       return;
     }

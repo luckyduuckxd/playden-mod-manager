@@ -54,7 +54,7 @@ class GameDetector {
   }) async {
     if (!await fs.exists(root)) {
       throw RemoteOperationException(
-        'Game folder $root was not found on the PS5. Make sure PlayDen is installed and has at least one game, or check the SFTP connection.',
+        'Game folder $root was not found on the PS5. Make sure PlayDen is installed and has at least one game, or check the SFTP/FTP connection.',
       );
     }
     final entries = await fs.list(root);

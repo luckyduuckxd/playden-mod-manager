@@ -48,7 +48,7 @@ const _sidebarItems = <_NavItem>[
   _NavItem(AppDestination.installed, 'Installed Mods', Icons.extension_outlined, Icons.extension_rounded),
   _NavItem(AppDestination.downloads, 'Downloads', Icons.download_outlined, Icons.download_rounded),
   _NavItem(AppDestination.profiles, 'Profiles', Icons.layers_outlined, Icons.layers_rounded),
-  _NavItem(AppDestination.connection, 'SFTP Connection', Icons.lan_outlined, Icons.lan_rounded),
+  _NavItem(AppDestination.connection, 'SFTP / FTP', Icons.lan_outlined, Icons.lan_rounded),
   _NavItem(AppDestination.settings, 'Settings & Logs', Icons.tune_outlined, Icons.tune_rounded),
 ];
 
@@ -389,7 +389,7 @@ class _ConnectionChip extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(connected ? 'SFTP connected' : (busy ? 'SFTP connecting' : 'SFTP offline'), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                          Text(connected ? '${c.config.protocolLabel} connected' : (busy ? '${c.config.protocolLabel} connecting' : '${c.config.protocolLabel} offline'), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
                           Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: connected ? AppColors.textMuted : color)),
                         ],
                       ),

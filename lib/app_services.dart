@@ -20,8 +20,8 @@ import 'services/installer_service.dart';
 import 'services/logger.dart';
 import 'services/package_install_service.dart';
 import 'services/profile_service.dart';
+import 'services/remote_connection_service.dart';
 import 'services/settings_store.dart';
-import 'services/sftp_service.dart';
 import 'services/thunderstore_service.dart';
 
 /// Composition root: wires services and controllers together. All construction
@@ -52,7 +52,7 @@ class AppServices {
   final AppPaths paths;
   final AppLogger logger;
   final AppDatabase database;
-  final SftpService sftp;
+  final RemoteConnectionService sftp;
   final ThunderstoreService thunderstore;
   final DownloadManager downloads;
   final ArchiveService archiveService;
@@ -87,7 +87,7 @@ class AppServices {
     await logger.loadRecent();
     final database = AppDatabase(paths.databaseFile);
 
-    final sftp = SftpService(logger);
+    final sftp = RemoteConnectionService(logger);
     final thunderstore = ThunderstoreService(logger);
     final downloads = DownloadManager(database: database, paths: paths, logger: logger);
     final archiveService = ArchiveService(logger);

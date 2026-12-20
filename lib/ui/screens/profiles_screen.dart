@@ -113,7 +113,7 @@ class _ProfilesScreenState extends State<ProfilesScreen> {
     );
     if (!ok || !mounted) return;
     if (!services.sftp.isConnected) {
-      showSnack(context, 'Not connected to the PS5. Connect over SFTP before applying a profile.', isError: true);
+      showSnack(context, 'Not connected to the PS5. Connect over SFTP or FTP before applying a profile.', isError: true);
       return;
     }
     showDialog<void>(

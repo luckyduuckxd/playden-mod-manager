@@ -145,7 +145,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        'Mod archives and backups stay on this device; only files you install are uploaded to the PS5 over SFTP.',
+                        'Mod archives and backups stay on this device; only files you install are uploaded to the PS5 over SFTP or FTP.',
                         style: TextStyle(color: AppColors.textMuted, fontSize: 12.5, height: 1.4),
                       ),
                     ),
@@ -307,7 +307,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _Bullet('SFTP only', 'All PS5 connections use SSH/SFTP with host-key pinning (trust on first use). If the host key changes, the connection is blocked until you explicitly reset the pinned key.'),
+                    _Bullet('SFTP and FTP', 'SFTP uses SSH with host-key pinning (trust on first use). Plain FTP is available for PlayDen FTP servers, supports anonymous login, and is unencrypted — use it only on a trusted local network.'),
                     _Bullet('Credentials', 'Passwords, private keys and passphrases are kept in the operating system secure store (Android Keystore, libsecret/keyring on desktop), never in plain preferences, the database or logs.'),
                     _Bullet('HTTPS only', 'Thunderstore metadata and downloads are fetched over HTTPS from thunderstore.io. Downloads are size-checked and archives are verified and extracted with zip-slip, symlink, bomb and CRC protection.'),
                     _Bullet('No execution', 'Mod files are only inspected, copied and uploaded. Nothing downloaded is ever executed on this device or on the PS5.'),

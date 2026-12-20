@@ -163,7 +163,7 @@ class ProfileService {
       throw InstallException('The game for this profile (${profile.gameId}) is not in My Games. Scan your PS5 first.');
     }
     if (!installer.fs.isConnected) {
-      throw InstallException('Not connected to the PS5. Connect over SFTP before applying a profile.');
+      throw InstallException('Not connected to the PS5. Connect over SFTP or FTP before applying a profile.');
     }
 
     final warnings = <String>[];

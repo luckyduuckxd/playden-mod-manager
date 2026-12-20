@@ -137,7 +137,7 @@ class InstallerService {
 
   void _requireConnected() {
     if (!fs.isConnected) {
-      throw InstallException('Not connected to the PS5. Connect over SFTP and try again.');
+      throw InstallException('Not connected to the PS5. Connect over SFTP or FTP and try again.');
     }
   }
 

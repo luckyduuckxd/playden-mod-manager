@@ -1,0 +1,7 @@
+# Copy this file to android/key.properties (git-ignored) to sign release
+# builds with your own keystore. Without key.properties, release builds fall
+# back to the debug key so the project still builds for local sideloading.
+storePassword=change-me
+keyPassword=change-me
+keyAlias=playden
+storeFile=/absolute/path/to/playden-release.jks

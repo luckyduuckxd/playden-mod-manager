@@ -5,11 +5,11 @@ import 'package:flutter/foundation.dart';
 import '../core/app_exception.dart';
 import '../models/connection_config.dart';
 import '../services/logger.dart';
+import '../services/remote_connection_service.dart';
 import '../services/settings_store.dart';
-import '../services/sftp_service.dart';
 
 /// Owns the editable connection form, secure credential handling and exposes
-/// the live [SftpService] state to the UI.
+/// the live [RemoteConnectionService] state to the UI.
 class ConnectionController extends ChangeNotifier {
   ConnectionController({
     required this.sftp,
@@ -20,7 +20,7 @@ class ConnectionController extends ChangeNotifier {
     sftp.addListener(_onSftpChanged);
   }
 
-  final SftpService sftp;
+  final RemoteConnectionService sftp;
   final SettingsStore settingsStore;
   final CredentialStore credentials;
   final AppLogger logger;
@@ -65,7 +65,8 @@ class ConnectionController extends ChangeNotifier {
   /// Updates the non-secret connection draft. Changing host or port drops the
   /// pinned host key because it belongs to the previous endpoint.
   Future<void> updateConfig(ConnectionConfig next) async {
-    final endpointChanged = next.host.trim() != _config.host.trim() || next.port != _config.port;
+    final endpointChanged = next.host.trim() != _config.host.trim() ||
+        next.port != _config.port;
     _config = endpointChanged ? next.copyWith(clearPinnedHostKey: true) : next;
     _error = null;
     await _saveConfig();
@@ -114,13 +115,17 @@ class ConnectionController extends ChangeNotifier {
     final secrets = _secrets;
     try {
       if (!config.isComplete) {
-        throw ConnectionException('Enter the PS5 host/IP address, port and username first.');
+        throw ConnectionException(config.protocol == ConnectionProtocol.ftp
+            ? 'Enter the PS5 host/IP address and FTP port first.'
+            : 'Enter the PS5 host/IP address, port and username first.');
       }
-      if (config.authMethod == AuthMethod.password && !secrets.hasPassword) {
-        throw ConnectionException('Enter the SFTP password (or switch to private key authentication).');
-      }
-      if (config.authMethod == AuthMethod.privateKey && !secrets.hasPrivateKey) {
-        throw ConnectionException('Paste or load a private key (or switch to password authentication).');
+      if (config.protocol == ConnectionProtocol.sftp) {
+        if (config.authMethod == AuthMethod.password && !secrets.hasPassword) {
+          throw ConnectionException('Enter the SFTP password (or switch to private key authentication).');
+        }
+        if (config.authMethod == AuthMethod.privateKey && !secrets.hasPrivateKey) {
+          throw ConnectionException('Paste or load a private key (or switch to password authentication).');
+        }
       }
       await settingsStore.saveConnectionConfig(config);
       await credentials.save(secrets, config: config);

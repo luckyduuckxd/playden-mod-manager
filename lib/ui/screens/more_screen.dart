@@ -45,7 +45,7 @@ class MoreScreen extends StatelessWidget {
               ),
               _MoreTile(
                 icon: Icons.lan_rounded,
-                title: 'SFTP Connection',
+                title: 'SFTP / FTP Connection',
                 subtitle: connection.isConnected
                     ? 'Connected to ${connection.config.endpoint}'
                     : 'Not connected — enter PS5 host, port and credentials.',
@@ -62,7 +62,7 @@ class MoreScreen extends StatelessWidget {
               const CalloutBox(
                 kind: CalloutKind.info,
                 title: 'PlayDen Mod Manager',
-                message: 'Independent community tool for managing mods on PlayDen PS5 game folders over SFTP. Not affiliated with PlayDen or Thunderstore.',
+                message: 'Independent community tool for managing mods on PlayDen PS5 game folders over SFTP or FTP. Not affiliated with PlayDen or Thunderstore.',
               ),
             ],
           ),

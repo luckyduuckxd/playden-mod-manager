@@ -1,8 +1,8 @@
 name: playden_mod_manager
-description: "PlayDen Mod Manager: browse Thunderstore, plan safe installs and manage mods on a PlayDen PS5 over SFTP."
+description: "PlayDen Mod Manager: browse Thunderstore, plan safe installs and manage mods on a PlayDen PS5 over SFTP or FTP."
 publish_to: 'none'
 
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: ^3.14.3

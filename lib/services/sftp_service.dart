@@ -297,7 +297,7 @@ class SftpService extends ChangeNotifier implements RemoteFileSystem {
 
   Future<T> _withReconnect<T>(Future<T> Function(SftpClient sftp) action) async {
     if (_manualDisconnect) {
-      throw ConnectionException('Not connected. Open SFTP Connection to connect to your PS5.');
+      throw ConnectionException('Not connected. Open SFTP / FTP Connection to connect to your PS5.');
     }
     try {
       final sftp = await _requireSftp();
