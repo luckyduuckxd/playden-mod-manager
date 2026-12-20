@@ -147,23 +147,28 @@ Android release builds are signed with the keystore configured in
 `android/key.properties` (git-ignored; see `android/key.properties.example`).
 If that file is absent, the build falls back to the debug key so source builds
 still work; do not publish an APK signed with the debug key. The `v1.0.0`
-APK was debug-signed; `v1.1.0` is signed with a dedicated release keystore kept
-outside this repository.
+APK was debug-signed; `v1.1.0` and `v1.1.1` are signed with a dedicated release
+keystore kept outside this repository.
 
 ### Packaged artifacts
 
 GitHub releases provide:
 
-- `playden-mod-manager-v1.1.0-android.apk` — universal release APK (Android 7.0+).
-- `playden-mod-manager-v1.1.0-linux-x64.tar.gz` — portable Linux x64 bundle
+- `playden-mod-manager-v1.1.1-android.apk` — universal release APK (Android 7.0+).
+- `playden-mod-manager-v1.1.1-linux-x64.tar.gz` — portable Linux x64 bundle
   (extract and run `playden_mod_manager`).
-- `playden-mod-manager-v1.1.0-linux-amd64.deb` — Debian/Ubuntu/Linux Mint
+- `playden-mod-manager-v1.1.1-linux-amd64.deb` — Debian/Ubuntu/Linux Mint
   package (installs to `/opt/playden-mod-manager` with a desktop entry and
   `/usr/bin/playden-mod-manager` launcher).
 - `SHA256SUMS.txt` — SHA-256 checksums for the artifacts.
 
-`v1.1.0` adds the FTP backend (anonymous or user/password) alongside SFTP.
-`v1.0.0` (SFTP-only, debug-signed APK) remains available on the releases page.
+`v1.1.0` added the FTP backend (anonymous or user/password) alongside SFTP.
+`v1.1.1` is a bug-fix release: connecting no longer crashes with
+`Null check operator used on a null value` when secure storage has no warning;
+FTP socket/reply/data timeouts are configurable with clearer errors, FTP reply
+parsing avoids unsafe null assertions, and unexpected connection errors are
+shown as readable messages. `v1.0.0` (SFTP-only, debug-signed APK) remains
+available on the releases page.
 
 The Linux desktop app requires GTK 3 and libsecret (for `flutter_secure_storage`);
 the `.deb` declares those dependencies.
@@ -220,8 +225,8 @@ redaction. It is **not** a PS5 either.
 
 ### Tested
 
-- 85 Flutter tests pass (`flutter test`) when both Paramiko and pyftpdlib are
-  available (without those fixtures the 2 SFTP and 3 FTP integration tests
+- 87 Flutter tests pass (`flutter test`) when both Paramiko and pyftpdlib are
+  available (without those fixtures the 2 SFTP and 5 FTP integration tests
   skip and 80 pass), covering: archive safety, layout mapping,
   installer/planner/backup/rollback/update/permission flows against a fake
   remote filesystem, Thunderstore dependency resolution (pinned, missing,
@@ -233,7 +238,9 @@ redaction. It is **not** a PS5 either.
   leakage in logs), and a real FTP protocol session against the local
   pyftpdlib fixture (anonymous and password login, listing parsing,
   mkdir/upload/download/rename/replace/remove with progress, best-effort SITE
-  CHMOD, connection routing, errors, no secret leakage in logs).
+  CHMOD, connection routing, `ConnectionController` anonymous login and
+  directory browsing, silent-server timeout, errors, no secret leakage in
+  logs).
 - `flutter analyze lib test` reports no issues.
 - **Android:** `flutter build apk --release --target-platform android-arm64`
   produced `build/app/outputs/flutter-apk/app-release.apk` (22.9 MB). It was
@@ -244,10 +251,18 @@ redaction. It is **not** a PS5 either.
   Profiles, More hub, SFTP Connection (including empty-field validation
   error), and Settings & Logs all rendered and responded without Flutter or
   Android runtime errors in logcat. The release build launched with the
-  Android Keystore initialising flutter_secure_storage. The `v1.1.0` APK adds
-  the protocol selector and FTP fields; it was built and its signing
-  certificate verified, but no Android device was attached during the final
-  build, so those new UI changes were not re-exercised on a phone.
+  Android Keystore initialising flutter_secure_storage.
+- **Android `v1.1.1` (ADB on a Samsung SM-A057M, Android 15):** installed with
+  `adb install -r`. Pressing Connect for the existing FTP profile no longer
+  produced the Dart null-check error; with no FTP server on the configured
+  port it showed `Could not reach <endpoint>. Check the IP address, port and
+  that FTP is running on the PS5.` Anonymous FTP was then tested end-to-end
+  against a local pyftpdlib fixture forwarded over `adb reverse`: the app
+  connected as `anonymous`, reported the connected endpoint, listed
+  `/data/playden-games/` and detected the fixture game (Unity IL2CPP +
+  BepInEx IL2CPP, `Game.exe`). A second scan against an empty
+  `/data/playden-games/` reported no games. No Flutter or Android runtime
+  errors appeared in logcat during these flows.
 - **Linux desktop:** `flutter build linux --release` produced
   `build/linux/x64/release/bundle/playden_mod_manager`. The binary was launched
   on `DISPLAY=:0` and the dashboard rendered correctly (dark sidebar, cards and
@@ -290,10 +305,13 @@ redaction. It is **not** a PS5 either.
   update daemon.
 - SFTP integration was tested only against the Paramiko fixture and local
   loopback, not against OpenSSH `sshd` or the PS5 server. FTP integration was
-  tested only against the pyftpdlib fixture and local loopback (epsfv/pasv,
-  MLSD/MLST/SIZE/RNFR+RNTO, SITE CHMOD), not against a PS5 FTP server or a
-  server that only speaks LIST. Reconnect backoff is implemented for both
-  protocols but not exercised against a flaky real network.
+  tested only against the pyftpdlib fixture (loopback on Linux and via
+  `adb reverse` on Android; EPSV, MLSD/MLST, SIZE, RNFR+RNTO, SITE CHMOD), not
+  against a PS5 FTP server or a server that only speaks LIST. On the Android
+  test, the configured PS5 address responded to ping but refused TCP port 21,
+  so a real PS5 FTP session could not be completed; the app showed the
+  readable unreachable-endpoint error. Reconnect backoff is implemented for
+  both protocols but not exercised against a flaky real network.
 - Android behavior with the real Keystore and Linux behavior with a real
   Secret Service keyring were not verified beyond launch: on Android the
   Keystore created the plugin key during startup (no crash), on Linux no

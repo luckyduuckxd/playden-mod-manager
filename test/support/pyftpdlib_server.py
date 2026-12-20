@@ -17,6 +17,9 @@ from pyftpdlib.servers import FTPServer
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", required=True)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--passive-range", default=None, help="Optional inclusive port range, e.g. 30000-30009")
     parser.add_argument("--user", default="ps5")
     parser.add_argument("--password", default="secret")
     args = parser.parse_args()
@@ -29,9 +32,13 @@ def main():
     handler = FTPHandler
     handler.authorizer = authorizer
     handler.banner = "PlayDen test FTP ready"
-    handler.passive_ports = None
+    if args.passive_range:
+        start, end = (int(part) for part in args.passive_range.split("-", 1))
+        handler.passive_ports = range(start, end + 1)
+    else:
+        handler.passive_ports = None
 
-    server = FTPServer(("127.0.0.1", 0), handler)
+    server = FTPServer((args.host, args.port), handler)
     port = server.socket.getsockname()[1]
     print(f"READY {port}", flush=True)
     try:

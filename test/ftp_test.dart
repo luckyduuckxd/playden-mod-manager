@@ -5,12 +5,14 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:playden_mod_manager/controllers/connection_controller.dart';
 import 'package:playden_mod_manager/core/app_exception.dart';
 import 'package:playden_mod_manager/models/connection_config.dart';
 import 'package:playden_mod_manager/models/remote_entry.dart';
 import 'package:playden_mod_manager/services/ftp_service.dart';
 import 'package:playden_mod_manager/services/logger.dart';
 import 'package:playden_mod_manager/services/remote_connection_service.dart';
+import 'package:playden_mod_manager/services/settings_store.dart';
 
 /// Unit tests for FTP configuration/parsing plus end-to-end FTP tests against
 /// a real pyftpdlib server (see test/support/pyftpdlib_server.py). The fixture
@@ -322,5 +324,138 @@ void main() {
       await connection.disconnect();
       expect(connection.isConnected, isFalse);
     }, skip: skipReason);
+
+    test('ConnectionController connects anonymously over FTP and browses directories', () async {
+      final connection = RemoteConnectionService(logger);
+      addTearDown(connection.dispose);
+      final settings = _MemorySettingsStore();
+      final credentials = _MemoryCredentialStore();
+      final controller = ConnectionController(
+        sftp: connection,
+        settingsStore: settings,
+        credentials: credentials,
+        logger: logger,
+      );
+      addTearDown(controller.dispose);
+      await controller.init();
+
+      await controller.updateConfig(ftpConfig());
+      controller.updateSecrets(const ConnectionSecrets());
+      await controller.connect();
+
+      // This is the regression for the Android crash: a successful secure
+      // storage save returns a null warning, which previously hit `!`.
+      expect(controller.error, isNull);
+      expect(controller.isConnected, isTrue);
+      expect(controller.config.protocol, ConnectionProtocol.ftp);
+      expect(connection.protocol, ConnectionProtocol.ftp);
+
+      const dir = '/data/playden-games/controller-test';
+      await connection.ensureDirectory(dir);
+      await connection.writeBytes('$dir/browse.txt', Uint8List.fromList(utf8.encode('browsing works')));
+      final entries = await connection.list('/data/playden-games');
+      expect(entries.map((e) => e.name), contains('controller-test'));
+      expect(utf8.decode(await connection.readBytes('$dir/browse.txt')), 'browsing works');
+
+      await controller.disconnect();
+      expect(controller.isConnected, isFalse);
+
+      // Switching back to SFTP must use the SFTP backend (a closed loopback
+      // port gives an SFTP-specific error, not an FTP one).
+      final closedPort = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final deadPort = closedPort.port;
+      await closedPort.close();
+      await controller.updateConfig(ConnectionConfig(
+        protocol: ConnectionProtocol.sftp,
+        host: '127.0.0.1',
+        port: deadPort,
+        username: 'root',
+        rememberCredentials: false,
+      ));
+      controller.updateSecrets(const ConnectionSecrets(password: 'unused'));
+      await controller.connect();
+      expect(controller.error, isNotNull);
+      expect(controller.error, contains('SFTP'));
+      expect(controller.isConnected, isFalse);
+      expect(connection.protocol, ConnectionProtocol.sftp);
+    }, skip: skipReason);
+
+    test('FTP connection times out with a meaningful error when the server stays silent', () async {
+      final silent = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final held = <Socket>[];
+      silent.listen(held.add);
+      addTearDown(() async {
+        for (final socket in held) {
+          socket.destroy();
+        }
+        await silent.close();
+      });
+
+      final ftp = FtpService(
+        logger,
+        autoReconnect: false,
+        connectTimeout: const Duration(milliseconds: 300),
+        replyTimeout: const Duration(milliseconds: 300),
+      );
+      addTearDown(ftp.dispose);
+      final started = DateTime.now();
+      await expectLater(
+        ftp.connect(
+          ConnectionConfig(
+            protocol: ConnectionProtocol.ftp,
+            host: '127.0.0.1',
+            port: silent.port,
+            username: '',
+            rememberCredentials: false,
+          ),
+          const ConnectionSecrets(),
+        ),
+        throwsA(isA<ConnectionException>().having((e) => e.message, 'message', contains('did not respond in time'))),
+      );
+      expect(DateTime.now().difference(started), lessThan(const Duration(seconds: 5)));
+      expect(ftp.isConnected, isFalse);
+      expect(ftp.state.status, ConnectionStatus.failed);
+    }, skip: skipReason);
   }, skip: skipReason);
+}
+
+class _MemorySettingsStore implements SettingsStore {
+  ConnectionConfig config = const ConnectionConfig();
+  AppSettings settings = const AppSettings();
+
+  @override
+  Future<ConnectionConfig> loadConnectionConfig() async => config;
+
+  @override
+  Future<AppSettings> loadSettings() async => settings;
+
+  @override
+  Future<void> saveConnectionConfig(ConnectionConfig config) async {
+    this.config = config;
+  }
+
+  @override
+  Future<void> saveSettings(AppSettings settings) async {
+    this.settings = settings;
+  }
+}
+
+class _MemoryCredentialStore implements CredentialStore {
+  ConnectionSecrets? secrets;
+
+  @override
+  Future<void> clear() async {
+    secrets = null;
+  }
+
+  @override
+  Future<ConnectionSecrets?> load() async => secrets;
+
+  @override
+  Future<void> save(ConnectionSecrets secrets, {required ConnectionConfig config}) async {
+    this.secrets = secrets;
+  }
+
+  @override
+  Future<String?> storageWarning() async => null;
 }

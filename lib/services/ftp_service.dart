@@ -29,11 +29,17 @@ class FtpService extends ChangeNotifier implements RemoteFileSystem {
       Duration(seconds: 8),
       Duration(seconds: 12),
     ],
+    this.connectTimeout = const Duration(seconds: 15),
+    this.replyTimeout = const Duration(seconds: 30),
+    this.transferTimeout = const Duration(seconds: 120),
   });
 
   final AppLogger _logger;
   final bool autoReconnect;
   final List<Duration> reconnectDelays;
+  final Duration connectTimeout;
+  final Duration replyTimeout;
+  final Duration transferTimeout;
 
   Socket? _control;
   StreamSubscription<String>? _lineSub;
@@ -126,7 +132,7 @@ class FtpService extends ChangeNotifier implements RemoteFileSystem {
       socket = await Socket.connect(
         config.host.trim(),
         config.port,
-        timeout: const Duration(seconds: 15),
+        timeout: connectTimeout,
       );
       if (generation != _generation) {
         socket.destroy();
@@ -143,29 +149,30 @@ class FtpService extends ChangeNotifier implements RemoteFileSystem {
       _epsvSupported = null;
       _siteChmodSupported = null;
 
-      _lineSub = socket
+      final controlSocket = socket;
+      _lineSub = controlSocket
           .cast<List<int>>()
           .transform(const Utf8Decoder(allowMalformed: true))
           .transform(const LineSplitter())
           .listen(
         _onControlLine,
-        onError: (Object _) => _handleControlClosed(socket!),
-        onDone: () => _handleControlClosed(socket!),
+        onError: (Object _) => _handleControlClosed(controlSocket),
+        onDone: () => _handleControlClosed(controlSocket),
         cancelOnError: false,
       );
 
-      var greeting = await _readReply(timeout: const Duration(seconds: 15));
+      var greeting = await _readReply(timeout: connectTimeout);
       if (greeting.code == 120) {
-        greeting = await _readReply(timeout: const Duration(seconds: 15));
+        greeting = await _readReply(timeout: connectTimeout);
       }
       if (greeting.code != 220) {
         throw ConnectionException('FTP server refused the connection: ${_replyText(greeting)}');
       }
 
-      var reply = await _sendControl('USER $user', timeout: const Duration(seconds: 20));
+      var reply = await _sendControl('USER $user', timeout: replyTimeout);
       if (reply.code == 331 || reply.code == 332) {
         final effectivePassword = password.isNotEmpty ? password : (user == 'anonymous' ? 'anonymous@' : '');
-        reply = await _sendControl('PASS $effectivePassword', timeout: const Duration(seconds: 20));
+        reply = await _sendControl('PASS $effectivePassword', timeout: replyTimeout);
       }
       if (reply.code != 230 && reply.code != 202) {
         throw ConnectionException(
@@ -233,11 +240,12 @@ class FtpService extends ChangeNotifier implements RemoteFileSystem {
   // ----------------------------------------------------------- control channel
 
   void _onControlLine(String line) {
-    if (_multiCode != null) {
+    final multiCode = _multiCode;
+    if (multiCode != null) {
       _multiLines.add(line);
-      final prefix = _multiCode!.toString().padLeft(3, '0');
+      final prefix = multiCode.toString().padLeft(3, '0');
       if (line.startsWith('$prefix ')) {
-        final reply = FtpReply(_multiCode!, List.unmodifiable(_multiLines));
+        final reply = FtpReply(multiCode, List.unmodifiable(_multiLines));
         _multiCode = null;
         _multiLines.clear();
         _deliverReply(reply);
@@ -268,7 +276,8 @@ class FtpService extends ChangeNotifier implements RemoteFileSystem {
     }
   }
 
-  Future<FtpReply> _readReply({Duration timeout = const Duration(seconds: 30)}) async {
+  Future<FtpReply> _readReply({Duration? timeout}) async {
+    final effectiveTimeout = timeout ?? replyTimeout;
     if (_replies.isNotEmpty) return _replies.removeAt(0);
     if (_socketClosed || _control == null) {
       throw ConnectionException('FTP connection is closed.');
@@ -276,7 +285,7 @@ class FtpService extends ChangeNotifier implements RemoteFileSystem {
     final completer = Completer<FtpReply>();
     _replyCompleter = completer;
     try {
-      return await completer.future.timeout(timeout);
+      return await completer.future.timeout(effectiveTimeout);
     } on TimeoutException {
       if (identical(_replyCompleter, completer)) _replyCompleter = null;
       _invalidateControl();
@@ -286,7 +295,7 @@ class FtpService extends ChangeNotifier implements RemoteFileSystem {
     }
   }
 
-  Future<FtpReply> _sendControl(String command, {Duration timeout = const Duration(seconds: 30)}) async {
+  Future<FtpReply> _sendControl(String command, {Duration? timeout}) async {
     final socket = _control;
     if (socket == null || _socketClosed) {
       throw ConnectionException('Not connected to the PS5.');
@@ -300,7 +309,7 @@ class FtpService extends ChangeNotifier implements RemoteFileSystem {
     } catch (e) {
       throw ConnectionException('FTP connection failed while sending a command.', details: _logger.scrub('$e'));
     }
-    return _readReply(timeout: timeout);
+    return _readReply(timeout: timeout ?? replyTimeout);
   }
 
   void _failPending(Object error) {
@@ -474,8 +483,8 @@ class FtpService extends ChangeNotifier implements RemoteFileSystem {
       final epsv = await _sendControl('EPSV');
       if (epsv.code == 229) {
         final match = RegExp(r'\(([^)]*)\)').firstMatch(epsv.message);
-        if (match != null && match.group(1)!.isNotEmpty) {
-          final inside = match.group(1)!;
+        final inside = match?.group(1);
+        if (inside != null && inside.isNotEmpty) {
           final delimiter = inside[0];
           final parts = inside.split(delimiter);
           if (parts.length >= 4) port = int.tryParse(parts[3]);
@@ -501,13 +510,16 @@ class FtpService extends ChangeNotifier implements RemoteFileSystem {
       if (match == null) {
         throw RemoteOperationException('FTP server returned an invalid PASV response.');
       }
-      final p1 = int.parse(match.group(5)!);
-      final p2 = int.parse(match.group(6)!);
+      final p1 = int.tryParse(match.group(5) ?? '');
+      final p2 = int.tryParse(match.group(6) ?? '');
+      if (p1 == null || p2 == null) {
+        throw RemoteOperationException('FTP server returned an invalid PASV response.');
+      }
       port = p1 * 256 + p2;
     }
 
     try {
-      return await Socket.connect(host, port, timeout: const Duration(seconds: 15));
+      return await Socket.connect(host, port, timeout: connectTimeout);
     } on SocketException catch (e) {
       throw ConnectionException(
         'Could not open the FTP data connection (passive mode may be blocked).',
@@ -522,7 +534,7 @@ class FtpService extends ChangeNotifier implements RemoteFileSystem {
     final data = await _openPassive();
     FtpReply first;
     try {
-      first = await _sendControl(command, timeout: const Duration(seconds: 30));
+      first = await _sendControl(command, timeout: replyTimeout);
     } catch (e) {
       data.destroy();
       rethrow;
@@ -533,7 +545,11 @@ class FtpService extends ChangeNotifier implements RemoteFileSystem {
     }
     T result;
     try {
-      result = await use(data);
+      result = await use(data).timeout(transferTimeout);
+    } on TimeoutException {
+      data.destroy();
+      _invalidateControl();
+      throw ConnectionException('The FTP data transfer timed out. Check the network and try again.');
     } catch (_) {
       data.destroy();
       // Consume the final reply when possible so the control channel stays in sync.
@@ -546,7 +562,7 @@ class FtpService extends ChangeNotifier implements RemoteFileSystem {
     }
     try {
       if (first.code == 125 || first.code == 150) {
-        final last = await _readReply(timeout: const Duration(seconds: 120));
+        final last = await _readReply(timeout: transferTimeout);
         if (last.code < 200 || last.code >= 300) {
           throw FtpCommandError(last.code, _replyText(last), command.split(' ').first);
         }
@@ -1135,13 +1151,14 @@ class FtpListingParser {
       if (line.isEmpty) continue;
       final match = pattern.firstMatch(line);
       if (match == null) continue;
-      final kind = match.group(1)!;
-      final perms = match.group(2)!;
-      final size = int.tryParse(match.group(3)!);
-      final month = monthNames[match.group(4)!.toLowerCase()];
-      final day = int.tryParse(match.group(5)!) ?? 1;
-      final timeOrYear = match.group(6)!;
-      var name = match.group(7)!;
+      final kind = match.group(1) ?? '';
+      final perms = match.group(2) ?? '---------';
+      final size = int.tryParse(match.group(3) ?? '');
+      final month = monthNames[(match.group(4) ?? '').toLowerCase()];
+      final day = int.tryParse(match.group(5) ?? '') ?? 1;
+      final timeOrYear = match.group(6) ?? '';
+      var name = match.group(7) ?? '';
+      if (kind.isEmpty || name.isEmpty) continue;
       if (name == '.' || name == '..') continue;
 
       RemoteEntryType type;

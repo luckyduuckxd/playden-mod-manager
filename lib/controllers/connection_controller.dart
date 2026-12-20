@@ -129,12 +129,23 @@ class ConnectionController extends ChangeNotifier {
       }
       await settingsStore.saveConnectionConfig(config);
       await credentials.save(secrets, config: config);
-      _storageWarning = await credentials.storageWarning();
-      _hasStoredCredentials = config.rememberCredentials && !_storageWarning!.contains('Could not save');
+      final storageWarning = await credentials.storageWarning();
+      _storageWarning = storageWarning;
+      _hasStoredCredentials = config.rememberCredentials &&
+          (storageWarning == null || !storageWarning.contains('Could not save'));
       await sftp.connect(config, secrets);
       _error = null;
     } catch (e) {
-      _error = e is AppException ? e.message : logger.scrub('$e');
+      // Only AppException messages are written for users. Anything else is an
+      // unexpected bug: log the scrubbed detail but show a stable message
+      // instead of a raw Dart error such as a null-check failure.
+      if (e is AppException) {
+        _error = e.message;
+      } else {
+        logger.warning('connection', 'Unexpected ${config.protocolLabel} connection error: ${logger.scrub('$e')}');
+        _error = 'Could not connect to the PS5 over ${config.protocolLabel}. '
+            'Check the address, port and credentials, then try again.';
+      }
     } finally {
       _busy = false;
       notifyListeners();
